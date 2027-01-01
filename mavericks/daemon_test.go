@@ -276,7 +276,7 @@ func TestTunnelEndToEnd(t *testing.T) {
 	srvTun := tuntest.NewChannelTUN()
 	srv := device.NewDevice(srvTun.TUN(), conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
 	defer srv.Close()
-	if err := srv.IpcSet(fmt.Sprintf("private_key=%x\nlisten_port=%s\npublic_key=%x\npreshared_key=%x\nallowed_ip=192.168.3.2/32\n", sPriv, port, cPub, psk)); err != nil {
+	if err := srv.IpcSet(fmt.Sprintf("private_key=%x\nlisten_port=%s\npublic_key=%x\npreshared_key=%x\nallowed_ip=10.77.0.2/32\n", sPriv, port, cPub, psk)); err != nil {
 		t.Fatal(err)
 	}
 	if err := srv.Up(); err != nil {
@@ -328,8 +328,8 @@ func TestTunnelEndToEnd(t *testing.T) {
 			t.Fatal("not received")
 		}
 	}
-	pass(cliTun, srvTun, "192.168.3.1", "192.168.3.2")
-	pass(srvTun, cliTun, "192.168.3.2", "8.8.8.8")
+	pass(cliTun, srvTun, "10.77.0.1", "10.77.0.2")
+	pass(srvTun, cliTun, "10.77.0.2", "8.8.8.8")
 	m.Lock()
 	if !strings.Contains(m.rules, "127.0.0.1 port "+port) || m.dns == "" {
 		t.Errorf("system not configured: %s", m.rules)
@@ -353,7 +353,7 @@ func TestTunnelEndToEnd(t *testing.T) {
 func TestProbe(t *testing.T) {
 	for p, want := range map[string]string{
 		"0.0.0.0/1": "1.0.0.1", "128.0.0.0/1": "128.0.0.1", "192.168.1.0/24": "192.168.1.1",
-		"192.168.3.1/32": "192.168.3.1", "::/1": "1000::1", "8000::/1": "8000::1",
+		"10.77.0.1/32": "10.77.0.1", "::/1": "1000::1", "8000::/1": "8000::1",
 	} {
 		got := probe(netip.MustParsePrefix(p))
 		if _, isNet := classfulNet(got); got.String() != want || isNet {

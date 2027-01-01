@@ -16,8 +16,8 @@ const (
 
 // The shape of a UniFi full-tunnel client profile, including the client's own
 // address inside AllowedIPs.
-const unifi = "[Interface]\r\nPrivateKey = " + keyA + "\r\nAddress = 192.168.3.2/32\r\nDNS = 192.168.3.1\r\n\r\n" +
-	"[Peer]\r\nPublicKey = " + keyB + "\r\nAllowedIPs = 192.168.3.1/32,192.168.3.2/32,0.0.0.0/0\r\nEndpoint = 203.0.113.9:51820\r\n"
+const unifi = "[Interface]\r\nPrivateKey = " + keyA + "\r\nAddress = 10.77.0.2/32\r\nDNS = 10.77.0.1\r\n\r\n" +
+	"[Peer]\r\nPublicKey = " + keyB + "\r\nAllowedIPs = 10.77.0.1/32,10.77.0.2/32,0.0.0.0/0\r\nEndpoint = 203.0.113.9:51820\r\n"
 
 func mustParse(t *testing.T, s string) *Config {
 	t.Helper()
@@ -40,12 +40,12 @@ func TestUniFiProfile(t *testing.T) {
 	if !c.FullTunnel() || c.MTU != 1420 || c.EndpointHost != "203.0.113.9" || c.EndpointPort != 51820 {
 		t.Fatalf("%+v", c)
 	}
-	want := []string{"192.168.3.1/32", "0.0.0.0/1", "128.0.0.0/1"}
+	want := []string{"10.77.0.1/32", "0.0.0.0/1", "128.0.0.0/1"}
 	if got := strs(c.Routes()); !reflect.DeepEqual(got, want) {
 		t.Fatalf("routes %v, want %v", got, want)
 	}
 	u := c.UAPI(netip.MustParseAddrPort("203.0.113.9:51820"))
-	for _, s := range []string{"allowed_ip=0.0.0.0/0\n", "allowed_ip=192.168.3.2/32\n", "endpoint=203.0.113.9:51820\n"} {
+	for _, s := range []string{"allowed_ip=0.0.0.0/0\n", "allowed_ip=10.77.0.2/32\n", "endpoint=203.0.113.9:51820\n"} {
 		if !strings.Contains(u, s) {
 			t.Errorf("UAPI lacks %q", s)
 		}
@@ -53,8 +53,8 @@ func TestUniFiProfile(t *testing.T) {
 }
 
 func TestVariants(t *testing.T) {
-	split := mustParse(t, strings.Replace(unifi, "192.168.3.1/32,192.168.3.2/32,0.0.0.0/0", "192.168.1.5/24, 192.168.3.0/24", 1))
-	if split.FullTunnel() || !reflect.DeepEqual(strs(split.Routes()), []string{"192.168.1.0/24", "192.168.3.0/24"}) {
+	split := mustParse(t, strings.Replace(unifi, "10.77.0.1/32,10.77.0.2/32,0.0.0.0/0", "192.168.1.5/24, 10.77.0.0/24", 1))
+	if split.FullTunnel() || !reflect.DeepEqual(strs(split.Routes()), []string{"192.168.1.0/24", "10.77.0.0/24"}) {
 		t.Errorf("split: %v", split.Routes())
 	}
 	halves := mustParse(t, strings.Replace(unifi, "0.0.0.0/0", "0.0.0.0/1, 128.0.0.0/1", 1))
@@ -67,7 +67,7 @@ func TestVariants(t *testing.T) {
 			t.Error("IPv6 route without an IPv6 address")
 		}
 	}
-	c := mustParse(t, strings.NewReplacer("203.0.113.9", "home.example.net", "192.168.3.1\r", "192.168.3.1, home.lan\r").Replace(unifi))
+	c := mustParse(t, strings.NewReplacer("203.0.113.9", "home.example.net", "10.77.0.1\r", "10.77.0.1, home.lan\r").Replace(unifi))
 	if c.EndpointHost != "home.example.net" || !reflect.DeepEqual(c.Search, []string{"home.lan"}) {
 		t.Errorf("%+v", c)
 	}
@@ -80,7 +80,7 @@ func TestRejected(t *testing.T) {
 		"short key":    strings.Replace(unifi, keyA, "abcd", 1),
 		"no key":       strings.Replace(unifi, "PrivateKey = "+keyA, "", 1),
 		"bad port":     strings.Replace(unifi, ":51820", ":0", 1),
-		"bad dns":      strings.Replace(unifi, "DNS = 192.168.3.1", "DNS = \"x\nset y", 1),
+		"bad dns":      strings.Replace(unifi, "DNS = 10.77.0.1", "DNS = \"x\nset y", 1),
 		"bad endpoint": strings.Replace(unifi, "203.0.113.9", "a b", 1),
 		"empty":        "",
 	} {

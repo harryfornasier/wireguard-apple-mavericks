@@ -76,6 +76,14 @@ func (d *Daemon) runTunnel(ctx context.Context) error {
 	if a, err := netip.ParseAddr(d.cfg.EndpointHost); err == nil {
 		n.endpoint = netip.AddrPortFrom(a.Unmap(), d.cfg.EndpointPort)
 	}
+	if !d.cfg.FullTunnel() && n.st.PFToken != "" { // left by a full tunnel
+		if err := n.removeFirewall(); err != nil {
+			return err
+		}
+		if err := n.saveState(); err != nil {
+			return err
+		}
+	}
 	// Block first, then connect.
 	if err := n.ensureFirewall(); err != nil {
 		return err

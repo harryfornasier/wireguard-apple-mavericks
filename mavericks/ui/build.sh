@@ -1,5 +1,5 @@
 #!/bin/sh
-# Cross-compiles the preference pane and the menu bar item for OS X 10.9.
+# Cross-compiles everything for OS X 10.9 into one preference pane, and zips it.
 #   SDK    path of MacOSX10.9.sdk
 #   CLANG  clang 3.4, the last that can build for garbage collection (-fobjc-gc),
 #          which System Preferences sometimes uses
@@ -26,8 +26,17 @@ mkdir -p "$pane/MacOS" "$menu/MacOS"
 link -bundle -framework PreferencePanes -o "$pane/MacOS/WireGuard" "$tmp/WGClient.o" "$tmp/WGPane.o"
 link -pie -o "$menu/MacOS/WireGuard Menu" "$tmp/WGClient.o" "$tmp/WGMenu.o"
 (cd .. && go run tools/setgc.go "build/WireGuard.prefPane/Contents/MacOS/WireGuard")
-cp Pane-Info.plist "$pane/Info.plist"
-cp Menu-Info.plist "$menu/Info.plist"
+version=$(cat ../VERSION)
+sed "s/@VERSION@/$version/" Pane-Info.plist > "$pane/Info.plist"
+sed "s/@VERSION@/$version/" Menu-Info.plist > "$menu/Info.plist"
 printf 'APPL????' > "$menu/PkgInfo"
-cp Icon.png Icon@2x.png Large.png org.wireguard.mavericks.menu.plist "$pane/Resources/"
-echo "built $out/WireGuard.prefPane"
+cp Icon.png Icon@2x.png Large.png "$pane/Resources/"
+# The pane installs the program from inside itself.
+../build.sh
+cp "$out/wg-mavericks" "$pane/Resources/"
+../licenses.sh > "$pane/Resources/Licenses.txt"
+chmod -R u=rwX,go=rX "$out/WireGuard.prefPane"
+zip="WireGuard-Mavericks-$version.zip"
+rm -f "$out/$zip"
+(cd "$out" && zip -qrX "$zip" WireGuard.prefPane && sha256sum "$zip" > "$zip.sha256")
+echo "built $out/$zip"

@@ -62,6 +62,8 @@ type Network struct {
 
 	cfg      *Config
 	allowLAN bool
+	// hold reports that the tunnel is only restarting, so the firewall stays.
+	hold     func() bool
 	tun      string         // empty until the interface exists
 	endpoint netip.AddrPort // invalid until resolved
 }
@@ -402,13 +404,21 @@ func (n *Network) Converge() error {
 func (n *Network) Cleanup() error {
 	n.removeDNS()
 	err := n.removeEndpointRoute()
-	if _, e := n.run("", pfctl, "-a", pfAnchor, "-F", "rules"); e != nil {
+	if n.hold != nil && n.hold() {
+		return err
+	}
+	if e := n.removeFirewall(); e != nil {
 		err = e
 	}
+	_ = os.Remove(n.statePath)
+	return err
+}
+
+func (n *Network) removeFirewall() error {
+	_, err := n.run("", pfctl, "-a", pfAnchor, "-F", "rules")
 	if n.st.PFToken != "" {
 		_, _ = n.run("", pfctl, "-X", n.st.PFToken)
 		n.st.PFToken = ""
 	}
-	_ = os.Remove(n.statePath)
 	return err
 }

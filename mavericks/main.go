@@ -33,13 +33,18 @@ const (
 	lockPath  = "/var/run/wg-mavericks.lock"
 	statePath = "/var/run/wg-mavericks.state"
 	namePath  = "/var/run/wg-mavericks.name"
+	holdPath  = "/var/run/wg-mavericks.hold"
 	launchctl = "/bin/launchctl"
 )
+
+// version is set by build.sh.
+var version = "dev"
 
 const usage = `usage:
   wg-mavericks check <profile.conf>                     show what a profile would do
   sudo wg-mavericks install [--allow-lan] <profile.conf>
   sudo wg-mavericks up | down | status | uninstall
+  wg-mavericks version
 `
 
 func main() {
@@ -47,6 +52,10 @@ func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
+	}
+	if os.Args[1] == "version" {
+		fmt.Println(version)
+		return
 	}
 	cmds := map[string]func([]string) error{
 		"check": cmdCheck, "install": cmdInstall, "up": cmdUp, "down": cmdDown,
@@ -273,7 +282,60 @@ func installProfile(text string, allowLAN bool) error {
 	if err := writeFile(confPath, []byte(text), 0o600); err != nil {
 		return err
 	}
+	if err := prepareLog(-1); err != nil {
+		return err
+	}
 	return writeFile(plistPath, []byte(plist(allowLAN)), 0o644)
+}
+
+// prepareLog keeps the log from other accounts: it names the server and the
+// networks this Mac has been on. launchd only ever appends to it.
+func prepareLog(uid int) error {
+	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if err := f.Chmod(0o600); err != nil {
+		return err
+	}
+	return f.Chown(uid, -1)
+}
+
+const maxLog = 2 << 20
+
+// trimLog empties the log when it has grown too long.
+func trimLog(f *os.File) {
+	if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() && fi.Size() > maxLog {
+		_ = f.Truncate(0)
+	}
+}
+
+func holding() bool {
+	_, err := os.Lstat(holdPath)
+	return err == nil
+}
+
+// restart applies a change, reconnecting if the tunnel was on. The firewall
+// stays in place meanwhile, so nothing gets out unprotected in between.
+func restart(change func() error) error {
+	if !loaded() {
+		return change()
+	}
+	if err := writeFile(holdPath, nil, 0o600); err != nil {
+		return err
+	}
+	err := stopTunnel()
+	_ = os.Remove(holdPath)
+	if err != nil {
+		return err
+	}
+	err = change()
+	if e := bringUp(); e != nil { // also after a failed change: back to how it was
+		_ = bringDown() // off must mean off, not blocked
+		return e
+	}
+	return err
 }
 
 func cmdInstall(args []string) error {
@@ -316,8 +378,14 @@ func cmdRun(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
-	n := &Network{run: execRunner, logf: stamp, statePath: statePath, cfg: c, allowLAN: lan}
+	n := &Network{run: execRunner, logf: stamp, statePath: statePath, cfg: c, allowLAN: lan, hold: holding}
 	n.loadState()
+	trimLog(os.Stdout)
+	go func() {
+		for range time.Tick(time.Hour) {
+			trimLog(os.Stdout)
+		}
+	}()
 	os.Setenv("WG_TUN_NAME_FILE", namePath)
 	_ = os.Remove(namePath)
 	defer os.Remove(namePath)
@@ -369,6 +437,11 @@ func cmdUp([]string) error {
 
 // bringDown stops the tunnel and undoes its settings, even after a crash.
 func bringDown() error {
+	_ = os.Remove(holdPath) // in case a restart was cut short
+	return stopTunnel()
+}
+
+func stopTunnel() error {
 	if loaded() {
 		if _, err := execRunner("", launchctl, "unload", "-w", plistPath); err != nil {
 			return err
@@ -379,7 +452,7 @@ func bringDown() error {
 		return err
 	}
 	defer l.Close()
-	n := &Network{run: execRunner, logf: func(string, ...any) {}, statePath: statePath}
+	n := &Network{run: execRunner, logf: func(string, ...any) {}, statePath: statePath, hold: holding}
 	n.loadState()
 	return n.Cleanup()
 }
@@ -393,6 +466,9 @@ func cmdDown([]string) error {
 }
 
 func cmdUninstall(args []string) error {
+	if err := syscall.Setuid(0); err != nil { // as in cmdEnableUI
+		return err
+	}
 	if err := cmdDown(args); err != nil {
 		return err
 	}

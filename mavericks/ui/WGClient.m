@@ -183,6 +183,8 @@ void WGSetShowsMenu(BOOL show)
     [super dealloc];
 }
 
+- (void)setDelegate:(id)delegate { _delegate = delegate; }
+
 - (void)start
 {
     if (_timer) return;
@@ -238,6 +240,7 @@ void WGSetShowsMenu(BOOL show)
     [info retain];
     [_info release];
     _info = info;
+    _known = YES;
     [_delegate monitorChanged:self];
     if (!status) {
         NSString *error = info ? [info objectForKey:@"error"] : @"The WireGuard service did not answer.";
@@ -256,5 +259,6 @@ void WGSetShowsMenu(BOOL show)
 - (NSString *)busy { return _busy; }
 - (NSDictionary *)info { return _info; }
 - (WGState)state { return WGStateOf(_info); }
+- (BOOL)known { return _known; }
 
 @end

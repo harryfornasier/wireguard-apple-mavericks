@@ -89,7 +89,13 @@
     else [_monitor send:@"up" label:@"Connecting…"];
 }
 
-- (void)openPane:(id)sender { [[NSWorkspace sharedWorkspace] openFile:WGPanePath]; }
+- (void)openPane:(id)sender
+{
+    // Installed for one user or for all of them.
+    NSString *pane = @"/Library/PreferencePanes/WireGuard.prefPane";
+    NSString *own = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/PreferencePanes/WireGuard.prefPane"];
+    [[NSWorkspace sharedWorkspace] openFile:[[NSFileManager defaultManager] fileExistsAtPath:own] ? own : pane];
+}
 
 @end
 

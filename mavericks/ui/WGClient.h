@@ -7,7 +7,7 @@
 
 typedef enum { WGNoService, WGNoProfile, WGOff, WGConnecting, WGConnected, WGQuiet } WGState;
 
-#define WGPanePath @"/Library/PreferencePanes/WireGuard.prefPane"
+#define WGMenuPath @"/Library/Application Support/WireGuardMavericks/WireGuard Menu.app"
 #define WGMenuHidden @"org.wireguard.mavericks.menuHidden"
 
 // Sends one request to the control service and waits. nil if it is not running.
@@ -34,9 +34,10 @@ void WGSetShowsMenu(BOOL show);
     NSTimer *_timer;
     NSDictionary *_info;
     NSString *_busy; // what is being done, or nil
-    BOOL _polling;
+    BOOL _polling, _known;
 }
 - (id)initWithDelegate:(id)delegate;
+- (void)setDelegate:(id)delegate;
 - (void)start;
 - (void)stop;
 - (void)poll;
@@ -45,4 +46,5 @@ void WGSetShowsMenu(BOOL show);
 - (NSString *)busy;
 - (NSDictionary *)info;
 - (WGState)state;
+- (BOOL)known; // NO until the first answer
 @end

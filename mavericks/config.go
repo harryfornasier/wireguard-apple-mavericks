@@ -42,13 +42,13 @@ func parsePrefix(s string) (netip.Prefix, error) {
 	if !strings.Contains(s, "/") {
 		a, err := netip.ParseAddr(s)
 		if err != nil || a.Zone() != "" {
-			return netip.Prefix{}, fmt.Errorf("%q is not an IP address", s)
+			return netip.Prefix{}, errors.New("has something that is not an IP address")
 		}
 		return netip.PrefixFrom(a, a.BitLen()), nil
 	}
 	p, err := netip.ParsePrefix(s)
 	if err != nil {
-		return netip.Prefix{}, fmt.Errorf("%q is not an IP range", s)
+		return netip.Prefix{}, errors.New("has something that is not an IP range")
 	}
 	return p, nil
 }
@@ -174,6 +174,10 @@ func ParseConfig(text string) (*Config, error) {
 			}
 		default:
 			// Silently dropping e.g. PostUp or Table could change what is protected.
+			// A key that was broken over two lines can end up here as the name.
+			if len(key) > 24 || !validDomain(key) {
+				return nil, fail("not a setting; is a line broken in two?")
+			}
 			return nil, fail("%q is not supported", key)
 		}
 		if err != nil {

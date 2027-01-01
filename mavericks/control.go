@@ -28,11 +28,15 @@ const (
 	controlSock  = "/var/run/wg-mavericks.sock"
 	ownerPath    = installTo + "/owner"
 	paneDir      = "/Library/PreferencePanes/WireGuard.prefPane"
-	menuAgent    = "/Library/LaunchAgents/org.wireguard.mavericks.menu.plist"
+	menuName     = "WireGuard Menu.app"
+	menuApp      = installTo + "/" + menuName
+	menuLabel    = "org.wireguard.mavericks.menu"
+	menuAgent    = "/Library/LaunchAgents/" + menuLabel + ".plist"
 )
 
 // Info is the reply to every request.
 type Info struct {
+	Version   string   `json:"version"`
 	Error     string   `json:"error,omitempty"`
 	Installed bool     `json:"installed"`
 	On        bool     `json:"on"`
@@ -103,7 +107,7 @@ func (c *controller) serve(l net.Listener, allowed func(net.Conn) bool) error {
 }
 
 func currentInfo() Info {
-	i := Info{HandshakeAge: -1}
+	i := Info{Version: version, HandshakeAge: -1}
 	job, err := os.ReadFile(plistPath)
 	if err != nil {
 		return i
@@ -138,19 +142,7 @@ func setLAN(on bool) error {
 	if _, err := os.Stat(plistPath); err != nil {
 		return errors.New("no profile is installed")
 	}
-	running := loaded()
-	if running {
-		if err := bringDown(); err != nil {
-			return err
-		}
-	}
-	if err := writeFile(plistPath, []byte(plist(on)), 0o644); err != nil {
-		return err
-	}
-	if running {
-		return bringUp()
-	}
-	return nil
+	return restart(func() error { return writeFile(plistPath, []byte(plist(on)), 0o644) })
 }
 
 // cmdControl is the launchd job behind the pane and the menu.
@@ -209,8 +201,64 @@ func controlJob() string {
 `
 }
 
-// cmdEnableUI installs the program and the control service for one user. A
-// running tunnel is not interrupted.
+func menuJob() string {
+	return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>` + menuLabel + `</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>` + menuApp + `/Contents/MacOS/WireGuard Menu</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+</dict>
+</plist>
+`
+}
+
+// installMenu copies the menu bar item from beside this program, where the
+// preference pane keeps it. The user's session starts it, not root.
+func installMenu() error {
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	src := filepath.Join(filepath.Dir(self), menuName)
+	if _, err := os.Stat(src); err != nil || src == menuApp {
+		return nil
+	}
+	for _, c := range [][]string{
+		{"/bin/rm", "-rf", menuApp},
+		{"/usr/bin/ditto", "--noqtn", src, menuApp},
+		{"/usr/sbin/chown", "-R", "root:wheel", menuApp},
+		{"/bin/chmod", "-R", "u=rwX,go=rX", menuApp},
+	} {
+		if _, err := execRunner("", c[0], c[1:]...); err != nil {
+			return err
+		}
+	}
+	dir := filepath.Dir(menuAgent)
+	if err := os.Mkdir(dir, 0o755); err == nil {
+		err = os.Chmod(dir, 0o755) // undo the umask
+		if err != nil {
+			return err
+		}
+	} else if !os.IsExist(err) {
+		return err
+	}
+	if err := requireSafeDir(dir); err != nil {
+		return err
+	}
+	return writeFile(menuAgent, []byte(menuJob()), 0o644)
+}
+
+// cmdEnableUI installs the program, the menu bar item and the control service
+// for one user. A running tunnel is not interrupted.
 func cmdEnableUI(args []string) error {
 	if len(args) != 1 {
 		return errors.New("expected a user ID")
@@ -219,7 +267,17 @@ func cmdEnableUI(args []string) error {
 	if err != nil || uid == 0 {
 		return errors.New("run this from the account that will use WireGuard, with sudo")
 	}
+	// osascript may leave the real user ID alone, and launchctl goes by that.
+	if err := syscall.Setuid(0); err != nil {
+		return err
+	}
 	if err := installProgram(); err != nil {
+		return err
+	}
+	if err := installMenu(); err != nil {
+		return err
+	}
+	if err := prepareLog(int(uid)); err != nil {
 		return err
 	}
 	if err := writeFile(ownerPath, []byte(strconv.FormatUint(uid, 10)+"\n"), 0o644); err != nil {
@@ -247,7 +305,6 @@ func cmdImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	// osascript may leave the real user ID alone, and launchctl goes by that.
 	if err := syscall.Setuid(0); err != nil {
 		return err
 	}
@@ -255,19 +312,7 @@ func cmdImport(args []string) error {
 	if err != nil {
 		return err
 	}
-	running := loaded()
-	if running {
-		if err := bringDown(); err != nil {
-			return err
-		}
-	}
-	if err := installProfile(text, lan); err != nil {
-		return err
-	}
-	if running {
-		return bringUp()
-	}
-	return nil
+	return restart(func() error { return installProfile(text, lan) })
 }
 
 func removeUI() error {
@@ -279,14 +324,17 @@ func removeUI() error {
 			return err
 		}
 	}
-	// The menu bar item quits by itself once its bundle is gone.
-	if err := requireSafeDir(filepath.Dir(paneDir)); err != nil {
-		if os.IsNotExist(err) {
-			return nil
+	// The menu bar item quits by itself once its bundle is gone. This is not
+	// os.RemoveAll, which needs functions newer than 10.9.
+	for _, p := range []string{menuApp, paneDir} {
+		if err := requireSafeDir(filepath.Dir(p)); os.IsNotExist(err) {
+			continue
+		} else if err != nil {
+			return err
 		}
-		return err
+		if _, err := execRunner("", "/bin/rm", "-rf", p); err != nil {
+			return err
+		}
 	}
-	// Not os.RemoveAll, which needs functions newer than 10.9.
-	_, err := execRunner("", "/bin/rm", "-rf", paneDir)
-	return err
+	return nil
 }

@@ -5,27 +5,12 @@ whole system on OS X 10.9 Mavericks. The protocol is upstream
 [wireguard-go](https://git.zx2c4.com/wireguard-go/); this adds the Mavericks
 build, routes, DNS, firewall and launchd job.
 
-**Status:** the tunnel, preference pane and menu bar item work on a real 10.9 Mac
-with a UniFi gateway.
-
-## Preference pane and menu bar
-
-Quit System Preferences, then, from the unpacked folder:
-
-    sudo ./install.sh
-
-This keeps an existing profile and does not interrupt a running tunnel. It adds a
-WireGuard pane to System Preferences and a menu bar item to connect and disconnect.
-
-- Only root and the account that ran the installer can control the tunnel, and that
-  account needs no password to do so. Programs it runs can therefore also switch
-  the tunnel off.
-- Importing a profile asks for an administrator, because it can redirect all traffic.
-- A root service, `org.wireguard.mavericks.control`, listens on
-  `/var/run/wg-mavericks.sock` and checks who is asking. It accepts only status, up,
-  down and the local network setting.
+To install it, see the [main README](../README.md).
 
 ## Command line
+
+The program is in the pane, at `WireGuard.prefPane/Contents/Resources/wg-mavericks`. It
+also works without the pane:
 
     ./wg-mavericks check home.conf            # shows the plan, changes nothing
     sudo ./wg-mavericks install home.conf
@@ -36,7 +21,8 @@ WireGuard pane to System Preferences and a menu bar item to connect and disconne
 
 `up` lasts across restarts until `down`. The log is `/var/log/wg-mavericks.log`.
 
-To change a profile: `down`, `install` the new one, `up`.
+To change a profile: `sudo wg-mavericks import new.conf`. It reconnects if it was on,
+and the firewall stays up in between.
 
 ## What it does
 
@@ -49,10 +35,23 @@ To change a profile: `down`, `install` the new one, `up`.
 - **IPv6**: tunnelled if the profile has an IPv6 address and route. Otherwise a
   full tunnel blocks it.
 
-Files: `/Library/Application Support/WireGuardMavericks` (the profile is readable
-by root only), `/Library/LaunchDaemons/org.wireguard.mavericks.plist`, and a link
-in `/usr/bin`. The pane adds `/Library/PreferencePanes/WireGuard.prefPane`, a second
-LaunchDaemon and a LaunchAgent. `sudo wg-mavericks uninstall` removes all of it.
+## The pane and the control service
+
+The pane runs its own copy of the program as root, once, through the system's
+administrator prompt (`enable-ui <user ID>`). That installs a root service,
+`org.wireguard.mavericks.control`. It listens on `/var/run/wg-mavericks.sock`, asks the
+kernel who is calling, and serves only root and the user who installed it. It accepts
+only `status`, `up`, `down`, `lan on` and `lan off`.
+
+| Installed | |
+|---|---|
+| `/Library/Application Support/WireGuardMavericks` | program, menu bar item, profile (root only) |
+| `/Library/LaunchDaemons/org.wireguard.mavericks*.plist` | tunnel and control service |
+| `/Library/LaunchAgents/org.wireguard.mavericks.menu.plist` | menu bar item |
+| `/usr/bin/wg-mavericks` | link to the program |
+| `/var/log/wg-mavericks.log` | log |
+
+`uninstall` removes all of it.
 
 ## Limits
 
@@ -73,6 +72,7 @@ also takes random numbers from `/dev/urandom` rather than `arc4random`. The buil
 fails if the result needs a symbol that is not in `symbols-10.9.txt`, which was
 checked against the 10.9 SDK.
 
-`ui/build.sh` builds the preference pane and menu bar item; see the top of that file.
+`ui/build.sh` builds everything into the pane and zips it; the top of that file lists
+the compiler and SDK it needs. The version is in `VERSION`.
 
 Tests: `go test ./...`
