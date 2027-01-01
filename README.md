@@ -1,99 +1,70 @@
-# [WireGuard](https://www.wireguard.com/) for iOS and macOS
+<img src="mavericks/ui/Large.png" width="96" alt="">
 
-This project contains an application for iOS and for macOS, as well as many components shared between the two of them. You may toggle between the two platforms by selecting the target from within Xcode.
+# WireGuard for OS X Mavericks
 
-## Building
+A WireGuard VPN for the whole system on OS X 10.9, with a System Preferences pane and
+a menu bar item. The official app needs a much newer macOS.
 
-- Clone this repo:
+The tunnel itself is upstream [wireguard-go](https://git.zx2c4.com/wireguard-go/).
+This project adds the Mavericks build, routes, DNS, firewall and interface.
 
-```
-$ git clone https://git.zx2c4.com/wireguard-apple
-$ cd wireguard-apple
-```
+> Unofficial. Not made or endorsed by the WireGuard project. WireGuard is a registered
+> trademark of Jason A. Donenfeld.
 
-- Rename and populate developer team ID file:
+## Install
 
-```
-$ cp Sources/WireGuardApp/Config/Developer.xcconfig.template Sources/WireGuardApp/Config/Developer.xcconfig
-$ vim Sources/WireGuardApp/Config/Developer.xcconfig
-```
+You need OS X 10.9 on a 64-bit Intel Mac, and a WireGuard profile (a `.conf` file) from
+your VPN server, router or provider.
 
-- Install swiftlint and go 1.19:
+1. Download the zip from [Releases](../../releases) and open it.
+2. Double-click **WireGuard.prefPane** and let System Preferences install it.
+   The app is not signed. If OS X refuses to open it, Control-click it and choose Open.
+3. In the WireGuard pane, click **Install…** and enter an administrator password.
+4. Click **Import Profile…**, choose your `.conf` file, then click **Connect**.
 
-```
-$ brew install swiftlint go
-```
+Afterwards, delete the `.conf` file you imported if you do not need it: it contains
+your private key.
 
-- Open project in Xcode:
+**Update:** quit System Preferences, install the new pane the same way, then click
+**Update…**. Your profile is kept. The new version is used from the next time you connect.
 
-```
-$ open WireGuard.xcodeproj
-```
+**Uninstall:** click **Uninstall…** in the pane. This also deletes the imported profile.
+Removing only the pane from System Preferences leaves the background service behind.
 
-- Flip switches, press buttons, and make whirling noises until Xcode builds it.
+## What to expect
 
-## WireGuardKit integration
+- It stays connected, even after a restart, until you disconnect.
+- If your profile sends all traffic through the VPN (`AllowedIPs = 0.0.0.0/0`),
+  everything outside the tunnel is blocked while it is on, even if the VPN fails.
+  Printers and file servers need "Allow access to devices on the local network".
+- Wi-Fi login pages are blocked too. Disconnect, log in, then connect again.
+- One profile, with one server. Profiles with commands such as `PostUp` are refused.
 
-1. Open your Xcode project and add the Swift package with the following URL:
-   
-   ```
-   https://git.zx2c4.com/wireguard-apple
-   ```
-   
-2. `WireGuardKit` links against `wireguard-go-bridge` library, but it cannot build it automatically
-   due to Swift package manager limitations. So it needs a little help from a developer. 
-   Please follow the instructions below to create a build target(s) for `wireguard-go-bridge`.
-   
-   - In Xcode, click File -> New -> Target. Switch to "Other" tab and choose "External Build 
-     System".
-   - Type in `WireGuardGoBridge<PLATFORM>` under the "Product name", replacing the `<PLATFORM>` 
-     placeholder with the name of the platform. For example, when targeting macOS use `macOS`, or 
-     when targeting iOS use `iOS`.
-     Make sure the build tool is set to: `/usr/bin/make` (default).
-   - In the appeared "Info" tab of a newly created target, type in the "Directory" path under 
-     the "External Build Tool Configuration":
-     
-     ```
-     ${BUILD_DIR%Build/*}SourcePackages/checkouts/wireguard-apple/Sources/WireGuardKitGo
-     ```
-     
-   - Switch to "Build Settings" and find `SDKROOT`.
-     Type in `macosx` if you target macOS, or type in `iphoneos` if you target iOS.
-   
-3. Go to Xcode project settings and locate your network extension target and switch to 
-   "Build Phases" tab.
-   
-   - Locate "Dependencies" section and hit "+" to add `WireGuardGoBridge<PLATFORM>` replacing 
-     the `<PLATFORM>` placeholder with the name of platform matching the network extension 
-     deployment target (i.e macOS or iOS).
-     
-   - Locate the "Link with binary libraries" section and hit "+" to add `WireGuardKit`.
-   
-4. In Xcode project settings, locate your main bundle app and switch to "Build Phases" tab. 
-   Locate the "Link with binary libraries" section and hit "+" to add `WireGuardKit`.
-   
-5. iOS only: Locate Bitcode settings under your application target, Build settings -> Enable Bitcode, 
-   change the corresponding value to "No".
-   
-Note that if you ship your app for both iOS and macOS, make sure to repeat the steps 2-4 twice, 
-once per platform.
+## Privacy and security
 
-## MIT License
+- No analytics, update checks or other connections. It talks only to your VPN server,
+  and to your DNS server to look it up if the profile gives a host name.
+- The profile, with your private key, is stored on your Mac, readable only by root.
+  The key is never shown or logged.
+- The log names your VPN server and networks you have used. Only root and the account
+  that installed the app can read it. It is emptied when it passes 2 MB. Check it before
+  sharing it.
+- The account that installed the app can connect and disconnect without a password, so
+  programs running in that account can too. Changing the profile needs an administrator.
+- After a restart, there is a short time before the VPN starts when traffic is not
+  protected. If the server is a host name, DNS lookups are let through until it is found.
+- Mavericks itself no longer gets security updates. A VPN does not change that.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
-of the Software, and to permit persons to whom the Software is furnished to do
-so, subject to the following conditions:
+## Status
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+An early release. The VPN, preference pane and menu bar item have been used on a real
+10.9 Mac with a UniFi gateway. The one-click installer in 0.5.0 is new and has not yet
+been tried on a real Mac.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+## More
+
+- [mavericks/README.md](mavericks/README.md): command line, how it works, building
+- [README-upstream.md](README-upstream.md): the upstream iOS and macOS app this
+  repository was forked from; its code is unchanged and not used here
+
+MIT licensed; see [COPYING](COPYING).
