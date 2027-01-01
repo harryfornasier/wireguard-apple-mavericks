@@ -5,10 +5,27 @@ whole system on OS X 10.9 Mavericks. The protocol is upstream
 [wireguard-go](https://git.zx2c4.com/wireguard-go/); this adds the Mavericks
 build, routes, DNS, firewall and launchd job.
 
-**Status: not yet run on a real 10.9 machine.** The tests use a real WireGuard
-peer but imitate the OS X tools.
+**Status:** the tunnel works on a real 10.9 Mac with a UniFi gateway. The
+preference pane and menu bar item have been run only under GNUstep so far.
 
-## Use
+## Preference pane and menu bar
+
+Quit System Preferences, then, from the unpacked folder:
+
+    sudo ./install.sh
+
+This keeps an existing profile and does not interrupt a running tunnel. It adds a
+WireGuard pane to System Preferences and a menu bar item to connect and disconnect.
+
+- Only root and the account that ran the installer can control the tunnel, and that
+  account needs no password to do so. Programs it runs can therefore also switch
+  the tunnel off.
+- Importing a profile asks for an administrator, because it can redirect all traffic.
+- A root service, `org.wireguard.mavericks.control`, listens on
+  `/var/run/wg-mavericks.sock` and checks who is asking. It accepts only status, up,
+  down and the local network setting.
+
+## Command line
 
     ./wg-mavericks check home.conf            # shows the plan, changes nothing
     sudo ./wg-mavericks install home.conf
@@ -34,7 +51,8 @@ To change a profile: `down`, `install` the new one, `up`.
 
 Files: `/Library/Application Support/WireGuardMavericks` (the profile is readable
 by root only), `/Library/LaunchDaemons/org.wireguard.mavericks.plist`, and a link
-in `/usr/bin`.
+in `/usr/bin`. The pane adds `/Library/PreferencePanes/WireGuard.prefPane`, a second
+LaunchDaemon and a LaunchAgent. `sudo wg-mavericks uninstall` removes all of it.
 
 ## Limits
 
@@ -54,5 +72,7 @@ build only, the few standard library functions that need OS X 10.10 or later. It
 also takes random numbers from `/dev/urandom` rather than `arc4random`. The build
 fails if the result needs a symbol that is not in `symbols-10.9.txt`, which was
 checked against the 10.9 SDK.
+
+`ui/build.sh` builds the preference pane and menu bar item; see the top of that file.
 
 Tests: `go test ./...`

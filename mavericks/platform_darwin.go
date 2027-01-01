@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"net"
 
 	"golang.org/x/sys/unix"
 	"golang.zx2c4.com/wireguard/tun"
@@ -45,4 +46,22 @@ func watchNetwork(ctx context.Context) <-chan struct{} {
 		}
 	}()
 	return ch
+}
+
+// peerUID asks the kernel who is at the other end.
+func peerUID(c *net.UnixConn) (uid uint32, err error) {
+	raw, err := c.SyscallConn()
+	if err != nil {
+		return 0, err
+	}
+	e := raw.Control(func(fd uintptr) {
+		var cred *unix.Xucred
+		if cred, err = unix.GetsockoptXucred(int(fd), unix.SOL_LOCAL, unix.LOCAL_PEERCRED); err == nil {
+			uid = cred.Uid
+		}
+	})
+	if e != nil {
+		err = e
+	}
+	return uid, err
 }

@@ -51,6 +51,7 @@ func main() {
 	cmds := map[string]func([]string) error{
 		"check": cmdCheck, "install": cmdInstall, "up": cmdUp, "down": cmdDown,
 		"status": cmdStatus, "uninstall": cmdUninstall, "run": cmdRun,
+		"import": cmdImport, "control": cmdControl, "enable-ui": cmdEnableUI,
 	}
 	cmd, ok := cmds[os.Args[1]]
 	if !ok {
@@ -233,18 +234,8 @@ func loaded() bool {
 	return err == nil
 }
 
-func cmdInstall(args []string) error {
-	path, lan, err := profileArgs("install", args)
-	if err != nil {
-		return err
-	}
-	text, c, err := readConfig(path)
-	if err != nil {
-		return err
-	}
-	if loaded() {
-		return errors.New("the tunnel is running; run \"wg-mavericks down\" first")
-	}
+// installProgram copies this program to its root-owned home.
+func installProgram() error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -264,19 +255,41 @@ func cmdInstall(args []string) error {
 			return err
 		}
 	}
-	for _, f := range []struct {
-		path string
-		data []byte
-		mode os.FileMode
-	}{{binPath, bin, 0o755}, {confPath, []byte(text), 0o600}, {plistPath, []byte(plist(lan)), 0o644}} {
-		if err := writeFile(f.path, f.data, f.mode); err != nil {
-			return err
-		}
+	if err := writeFile(binPath, bin, 0o755); err != nil {
+		return err
 	}
 	if _, err := os.Lstat(linkPath); os.IsNotExist(err) {
 		if err := os.Symlink(binPath, linkPath); err != nil {
 			fmt.Println("note: could not create", linkPath, "-", err)
 		}
+	}
+	return nil
+}
+
+func installProfile(text string, allowLAN bool) error {
+	if err := installProgram(); err != nil {
+		return err
+	}
+	if err := writeFile(confPath, []byte(text), 0o600); err != nil {
+		return err
+	}
+	return writeFile(plistPath, []byte(plist(allowLAN)), 0o644)
+}
+
+func cmdInstall(args []string) error {
+	path, lan, err := profileArgs("install", args)
+	if err != nil {
+		return err
+	}
+	text, c, err := readConfig(path)
+	if err != nil {
+		return err
+	}
+	if loaded() {
+		return errors.New("the tunnel is running; run \"wg-mavericks down\" first")
+	}
+	if err := installProfile(text, lan); err != nil {
+		return err
 	}
 	describe(os.Stdout, c, lan)
 	fmt.Println("\nInstalled. Connect with: sudo wg-mavericks up")
@@ -322,16 +335,27 @@ func cmdRun(args []string) error {
 	return d.Run(ctx)
 }
 
-func cmdUp([]string) error {
+// bringUp starts the tunnel without waiting for the server.
+func bringUp() error {
 	if _, err := os.Stat(plistPath); err != nil {
-		return errors.New("no profile is installed yet; see: wg-mavericks install")
+		return errors.New("no profile is installed yet")
+	}
+	if loaded() {
+		return nil
+	}
+	out, err := execRunner("", launchctl, "load", "-w", plistPath)
+	if err != nil {
+		return err
 	}
 	if !loaded() {
-		if out, err := execRunner("", launchctl, "load", "-w", plistPath); err != nil {
-			return err
-		} else if !loaded() {
-			return fmt.Errorf("launchd did not start the tunnel: %s", strings.TrimSpace(out))
-		}
+		return fmt.Errorf("launchd did not start the tunnel: %s", strings.TrimSpace(out))
+	}
+	return nil
+}
+
+func cmdUp([]string) error {
+	if err := bringUp(); err != nil {
+		return err
 	}
 	fmt.Println("Connecting...")
 	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(500 * time.Millisecond) {
@@ -343,7 +367,8 @@ func cmdUp([]string) error {
 	return fmt.Errorf("no answer from the server yet. It keeps trying, and a full-tunnel profile keeps all other traffic blocked until you run \"sudo wg-mavericks down\". See %s", logPath)
 }
 
-func cmdDown([]string) error {
+// bringDown stops the tunnel and undoes its settings, even after a crash.
+func bringDown() error {
 	if loaded() {
 		if _, err := execRunner("", launchctl, "unload", "-w", plistPath); err != nil {
 			return err
@@ -356,7 +381,11 @@ func cmdDown([]string) error {
 	defer l.Close()
 	n := &Network{run: execRunner, logf: func(string, ...any) {}, statePath: statePath}
 	n.loadState()
-	if err := n.Cleanup(); err != nil {
+	return n.Cleanup()
+}
+
+func cmdDown([]string) error {
+	if err := bringDown(); err != nil {
 		return err
 	}
 	fmt.Println("Disconnected. Traffic uses the normal connection again.")
@@ -365,6 +394,9 @@ func cmdDown([]string) error {
 
 func cmdUninstall(args []string) error {
 	if err := cmdDown(args); err != nil {
+		return err
+	}
+	if err := removeUI(); err != nil {
 		return err
 	}
 	if t, err := os.Readlink(linkPath); err == nil && t == binPath {
