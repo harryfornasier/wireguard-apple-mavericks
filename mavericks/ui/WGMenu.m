@@ -61,7 +61,8 @@
     NSString *busy = [monitor busy];
     [_title setTitle:[@"WireGuard: " stringByAppendingString:busy ? busy : WGTitle(state)]];
     [_detail setTitle:WGSubtitle(info)];
-    [_detail setHidden:busy != nil];
+    // Plain on and off need no explanation.
+    [_detail setHidden:busy != nil || state == WGOff || state == WGConnected];
     [_traffic setTitle:WGTraffic(info)];
     [_traffic setHidden:busy != nil || state < WGConnected];
     [_toggle setTitle:state >= WGConnecting ? @"Disconnect" : @"Connect"];

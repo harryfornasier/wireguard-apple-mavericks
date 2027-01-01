@@ -5,8 +5,8 @@ whole system on OS X 10.9 Mavericks. The protocol is upstream
 [wireguard-go](https://git.zx2c4.com/wireguard-go/); this adds the Mavericks
 build, routes, DNS, firewall and launchd job.
 
-**Status:** the tunnel works on a real 10.9 Mac with a UniFi gateway. The
-preference pane and menu bar item have been run only under GNUstep so far.
+**Status:** the tunnel, preference pane and menu bar item work on a real 10.9 Mac
+with a UniFi gateway.
 
 ## Preference pane and menu bar
 

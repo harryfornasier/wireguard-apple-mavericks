@@ -63,7 +63,7 @@ NSString *WGTitle(WGState state)
     case WGOff: return @"Off";
     case WGConnecting: return @"Connecting…";
     case WGConnected: return @"Connected";
-    case WGQuiet: return @"On, but Quiet";
+    case WGQuiet: return @"Idle";
     }
     return @"";
 }
@@ -78,6 +78,7 @@ NSString *WGSubtitle(NSDictionary *info)
     case WGConnecting:
         return full ? @"Other traffic is blocked until the server answers." : @"Waiting for the server to answer.";
     case WGConnected:
+        if (full && WGFlag(info, @"allow_lan")) return @"All traffic goes through the tunnel, except on the local network.";
         return full ? @"All traffic goes through the tunnel." : @"Traffic to your private network goes through the tunnel.";
     case WGQuiet: return @"The server has not been heard from recently. This is normal when idle.";
     }

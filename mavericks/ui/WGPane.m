@@ -6,7 +6,8 @@
 #define WGTool @"/Library/Application Support/WireGuardMavericks/wg-mavericks"
 #define WGLog @"/var/log/wg-mavericks.log"
 
-enum { kWidth = 668, kHeight = 372, kRows = 6 };
+// Laid out like a VPN service in the Network pane.
+enum { kWidth = 668, kHeight = 346, kRows = 5, kBoxLeft = 170, kRight = 20, kLabel = 118, kValue = 124 };
 
 @interface WGPaneView : NSView
 @end
@@ -15,8 +16,9 @@ enum { kWidth = 668, kHeight = 372, kRows = 6 };
 @end
 
 @interface WireGuardPane : NSPreferencePane {
-    NSImageView *_shield;
     NSTextField *_title, *_subtitle, *_values[kRows];
+    NSImageView *_light;
+    NSProgressIndicator *_spinner;
     NSButton *_toggle, *_lan, *_menu, *_import;
     WGMonitor *_monitor;
 }
@@ -38,13 +40,38 @@ enum { kWidth = 668, kHeight = 372, kRows = 6 };
     return field;
 }
 
-- (NSButton *)button:(NSString *)title frame:(NSRect)frame action:(SEL)action check:(BOOL)check in:(NSView *)view
+- (NSTextField *)label:(NSString *)string y:(CGFloat)y in:(NSView *)view
 {
-    NSButton *button = [[[NSButton alloc] initWithFrame:frame] autorelease];
+    NSTextField *label = [self text:string frame:NSMakeRect(0, y, kLabel, 17) font:[NSFont systemFontOfSize:13] in:view];
+    [label setAlignment:NSRightTextAlignment];
+    return label;
+}
+
+- (NSButton *)checkbox:(NSString *)title y:(CGFloat)y action:(SEL)action in:(NSView *)view
+{
+    NSButton *button = [[[NSButton alloc] initWithFrame:NSMakeRect(kBoxLeft, y, 400, 18)] autorelease];
+    [button setButtonType:NSSwitchButton];
     [button setTitle:title];
     [button setFont:[NSFont systemFontOfSize:13]];
-    [button setButtonType:check ? NSSwitchButton : NSMomentaryPushInButton];
-    if (!check) [button setBezelStyle:NSRoundedBezelStyle];
+    [button sizeToFit];
+    [button setTarget:self];
+    [button setAction:action];
+    [view addSubview:button];
+    return button;
+}
+
+// A push button whose visible edge ends at `right`. Returns it sized for `title`.
+// The frame of a rounded button is 6 points wider than what is drawn, on each side.
+- (NSButton *)push:(NSString *)title right:(CGFloat)right y:(CGFloat)y action:(SEL)action in:(NSView *)view
+{
+    NSButton *button = [[[NSButton alloc] initWithFrame:NSMakeRect(0, y, 100, 32)] autorelease];
+    [button setButtonType:NSMomentaryPushInButton];
+    [button setBezelStyle:NSRoundedBezelStyle];
+    [button setTitle:title];
+    [button setFont:[NSFont systemFontOfSize:13]];
+    [button sizeToFit];
+    CGFloat width = MAX(NSWidth([button frame]) + 12, 96);
+    [button setFrame:NSMakeRect(right + 6 - width, y, width, 32)];
     [button setTarget:self];
     [button setAction:action];
     [view addSubview:button];
@@ -54,42 +81,57 @@ enum { kWidth = 668, kHeight = 372, kRows = 6 };
 - (NSView *)loadMainView
 {
     NSView *view = [[[WGPaneView alloc] initWithFrame:NSMakeRect(0, 0, kWidth, kHeight)] autorelease];
-    NSFont *plain = [NSFont systemFontOfSize:13], *small = [NSFont systemFontOfSize:11];
+    NSFont *bold = [NSFont boldSystemFontOfSize:13], *plain = [NSFont systemFontOfSize:13];
+    NSFont *small = [NSFont systemFontOfSize:[NSFont smallSystemFontSize]];
 
-    _shield = [[[NSImageView alloc] initWithFrame:NSMakeRect(28, 20, 48, 48)] autorelease];
-    [view addSubview:_shield];
-    _title = [self text:@"" frame:NSMakeRect(88, 22, 400, 22) font:[NSFont boldSystemFontOfSize:16] in:view];
-    _subtitle = [self text:@"" frame:NSMakeRect(88, 46, 430, 17) font:small in:view];
-    [_subtitle setTextColor:[NSColor darkGrayColor]];
-    _toggle = [self button:@"Connect" frame:NSMakeRect(524, 26, 122, 32) action:@selector(toggle:) check:NO in:view];
+    NSImageView *icon = [[[NSImageView alloc] initWithFrame:NSMakeRect(37, 30, 96, 96)] autorelease];
+    NSString *path = [[NSBundle bundleForClass:[self class]] pathForResource:@"Large" ofType:@"png"];
+    NSImage *image = path ? [[[NSImage alloc] initWithContentsOfFile:path] autorelease] : nil;
+    [image setSize:NSMakeSize(96, 96)];
+    [icon setImage:image];
+    [view addSubview:icon];
+    [[self text:@"WireGuard" frame:NSMakeRect(20, 134, 130, 17) font:bold in:view] setAlignment:NSCenterTextAlignment];
 
-    NSBox *box = [[[NSBox alloc] initWithFrame:NSMakeRect(20, 82, kWidth - 40, 166)] autorelease];
+    // NSBox draws 3 points inside its frame.
+    NSBox *box = [[[NSBox alloc] initWithFrame:NSMakeRect(kBoxLeft - 3, 16, kWidth - kBoxLeft - kRight + 6, 226)] autorelease];
     [box setTitlePosition:NSNoTitle];
-    WGPaneView *inside = [[[WGPaneView alloc] initWithFrame:NSMakeRect(0, 0, kWidth - 44, 162)] autorelease];
+    [box setContentViewMargins:NSMakeSize(0, 0)];
+    CGFloat width = kWidth - kBoxLeft - kRight;
+    WGPaneView *inside = [[[WGPaneView alloc] initWithFrame:NSMakeRect(0, 0, width, 220)] autorelease];
     [box setContentView:inside];
     [view addSubview:box];
-    NSString *names[kRows] = { @"Server:", @"Tunnel address:", @"DNS server:", @"Last contact:", @"Traffic:", @"Protection:" };
+
+    [self label:@"Status:" y:16 in:inside];
+    _light = [[[NSImageView alloc] initWithFrame:NSMakeRect(kValue + 2, 16, 16, 16)] autorelease];
+    [inside addSubview:_light];
+    _spinner = [[[NSProgressIndicator alloc] initWithFrame:NSMakeRect(kValue + 2, 16, 16, 16)] autorelease];
+    [_spinner setStyle:NSProgressIndicatorSpinningStyle];
+    [_spinner setControlSize:NSSmallControlSize];
+    [_spinner setDisplayedWhenStopped:NO];
+    [inside addSubview:_spinner];
+    _title = [self text:@"" frame:NSMakeRect(kValue + 20, 16, width - kValue - 40, 17) font:bold in:inside];
+    _subtitle = [self text:@"" frame:NSMakeRect(kValue, 36, width - kValue - 20, 28) font:small in:inside];
+    [[_subtitle cell] setWraps:YES];
+    [[_subtitle cell] setLineBreakMode:NSLineBreakByWordWrapping];
+
+    NSString *names[kRows] = { @"Server:", @"IP Address:", @"DNS Server:", @"Last Contact:", @"Traffic:" };
     int i;
     for (i = 0; i < kRows; i++) {
-        CGFloat y = 10 + 24 * i;
-        NSTextField *name = [self text:names[i] frame:NSMakeRect(10, y, 130, 18) font:plain in:inside];
-        [name setAlignment:NSRightTextAlignment];
-        _values[i] = [self text:@"–" frame:NSMakeRect(146, y, kWidth - 210, 18) font:plain in:inside];
+        CGFloat y = 70 + 21 * i;
+        [self label:names[i] y:y in:inside];
+        _values[i] = [self text:@"" frame:NSMakeRect(kValue, y, width - kValue - 20, 17) font:plain in:inside];
         [_values[i] setSelectable:YES];
     }
+    // Sized for the longer of its two titles.
+    _toggle = [self push:@"Disconnect" right:width - 14 y:181 action:@selector(toggle:) in:inside];
+    [_toggle setToolTip:@"WireGuard stays on, even after a restart, until you disconnect."];
 
-    _lan = [self button:@"Keep printers and other devices on the local network reachable"
-                  frame:NSMakeRect(22, 258, 600, 20) action:@selector(changeLAN:) check:YES in:view];
-    _menu = [self button:@"Show WireGuard in the menu bar"
-                   frame:NSMakeRect(22, 282, 600, 20) action:@selector(changeMenu:) check:YES in:view];
-    _import = [self button:@"Import Profile…" frame:NSMakeRect(14, 322, 150, 32) action:@selector(import:) check:NO in:view];
-    [self button:@"Show Log" frame:NSMakeRect(162, 322, 110, 32) action:@selector(showLog:) check:NO in:view];
-    NSTextField *note = [self text:@"Once connected, WireGuard stays on, even after a restart, until you disconnect."
-                             frame:NSMakeRect(280, 324, kWidth - 302, 30) font:small in:view];
-    [[note cell] setWraps:YES];
-    [[note cell] setLineBreakMode:NSLineBreakByWordWrapping];
-    [note setAlignment:NSRightTextAlignment];
-    [note setTextColor:[NSColor darkGrayColor]];
+    _lan = [self checkbox:@"Allow access to devices on the local network" y:252 action:@selector(changeLAN:) in:view];
+    [_lan setToolTip:@"Keeps printers and file servers reachable while all other traffic uses the tunnel."];
+    _menu = [self checkbox:@"Show WireGuard status in menu bar" y:274 action:@selector(changeMenu:) in:view];
+
+    _import = [self push:@"Import Profile…" right:kWidth - kRight y:304 action:@selector(import:) in:view];
+    [self push:@"Show Log" right:NSMinX([_import frame]) y:304 action:@selector(showLog:) in:view];
 
     _monitor = [[WGMonitor alloc] initWithDelegate:self];
     [self setMainView:view];
@@ -117,10 +159,14 @@ enum { kWidth = 668, kHeight = 372, kRows = 6 };
     BOOL usable = !busy && !denied;
     BOOL full = [[info objectForKey:@"full"] boolValue], lan = [[info objectForKey:@"allow_lan"] boolValue];
 
-    NSColor *color = [NSColor grayColor];
-    if (state == WGConnected && !busy) color = [NSColor colorWithCalibratedRed:0.20 green:0.60 blue:0.25 alpha:1];
-    else if (state >= WGConnecting || busy) color = [NSColor colorWithCalibratedRed:0.85 green:0.55 blue:0.10 alpha:1];
-    [_shield setImage:WGShield(busy ? WGConnecting : state, 48, color)];
+    BOOL waiting = busy || state == WGConnecting;
+    if (waiting) [_spinner startAnimation:nil];
+    else [_spinner stopAnimation:nil];
+    [_light setHidden:waiting];
+    [_light setImage:[NSImage imageNamed:state == WGConnected ? NSImageNameStatusAvailable
+                                       : state == WGQuiet ? NSImageNameStatusPartiallyAvailable
+                                       : state == WGNoService ? NSImageNameStatusUnavailable
+                                                              : NSImageNameStatusNone]];
 
     NSString *error = [info objectForKey:@"error"];
     [_title setStringValue:busy ? busy : denied ? @"Not Allowed" : WGTitle(state)];
@@ -131,18 +177,12 @@ enum { kWidth = 668, kHeight = 372, kRows = 6 };
     [_lan setEnabled:usable && state >= WGOff && full];
     [_lan setState:state >= WGOff && (!full || lan) ? NSOnState : NSOffState];
 
-    NSString *protection = @"–";
-    if (state >= WGOff)
-        protection = !full ? @"Only addresses in the profile use the tunnel"
-                   : lan ? @"Blocks traffic outside the tunnel, except the local network"
-                         : @"Blocks all traffic outside the tunnel";
     NSString *server = [info objectForKey:@"server"];
     [_values[0] setStringValue:server ? server : @"–"];
     [_values[1] setStringValue:[self list:@"addresses"]];
     [_values[2] setStringValue:[self list:@"dns"]];
     [_values[3] setStringValue:WGLastContact(info)];
     [_values[4] setStringValue:WGTraffic(info)];
-    [_values[5] setStringValue:protection];
 }
 
 - (void)monitor:(WGMonitor *)monitor failed:(NSString *)message
@@ -150,7 +190,9 @@ enum { kWidth = 668, kHeight = 372, kRows = 6 };
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
     [alert setMessageText:@"WireGuard could not do that."];
     [alert setInformativeText:message];
-    [alert runModal];
+    NSWindow *window = [[self mainView] window];
+    if (window) [alert beginSheetModalForWindow:window modalDelegate:nil didEndSelector:NULL contextInfo:NULL];
+    else [alert runModal];
 }
 
 - (void)toggle:(id)sender
@@ -184,11 +226,21 @@ enum { kWidth = 668, kHeight = 372, kRows = 6 };
     [panel setAllowedFileTypes:[NSArray arrayWithObject:@"conf"]];
     [panel setMessage:@"Choose a WireGuard profile. It replaces the current one."];
     [panel setPrompt:@"Import"];
-    if ([panel runModal] != NSFileHandlingPanelOKButton) return;
+#ifdef __BLOCKS__
+    [panel beginSheetModalForWindow:[[self mainView] window] completionHandler:^(NSInteger result) {
+        if (result == NSFileHandlingPanelOKButton) [self importFile:[[panel URL] path]];
+    }];
+#else
+    if ([panel runModal] == NSFileHandlingPanelOKButton) [self importFile:[[panel URL] path]];
+#endif
+}
+
+- (void)importFile:(NSString *)path
+{
     BOOL lan = [[[_monitor info] objectForKey:@"allow_lan"] boolValue];
     [_monitor setBusy:@"Importing…"];
     [self performSelectorInBackground:@selector(importWithArguments:) withObject:
-        [NSArray arrayWithObjects:WGTool, lan ? @"--allow-lan" : @"--allow-lan=false", [[panel URL] path], nil]];
+        [NSArray arrayWithObjects:WGTool, lan ? @"--allow-lan" : @"--allow-lan=false", path, nil]];
 }
 
 - (void)importWithArguments:(NSArray *)arguments
