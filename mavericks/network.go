@@ -256,7 +256,7 @@ func (n *Network) ensureEndpointRoute() error {
 	gw, online := parseDefault(table, n.tun)
 	got, _ := n.run("", route, "-n", "get", family(ep), ep.String())
 	curGW, curIf := parseRouteGet(got)
-	args := []string{"-q", "-n", "add", family(ep), ep.String()}
+	args := []string{family(ep), ep.String()}
 	switch {
 	case !online: // park it, or packets would loop through the tunnel
 		lo := "127.0.0.1"
@@ -283,7 +283,7 @@ func (n *Network) ensureEndpointRoute() error {
 	if err := n.saveState(); err != nil {
 		return err
 	}
-	if _, err := n.run("", route, args...); err != nil {
+	if err := n.addRoute(args...); err != nil {
 		return err
 	}
 	if online {
@@ -305,22 +305,48 @@ func (n *Network) removeEndpointRoute() error {
 	return n.saveState()
 }
 
+// probe picks an address inside p to look up. 10.9's route(8) takes an address
+// whose host part is empty (0.0.0.0, 128.0.0.0, 192.168.1.0) for a network, and
+// then reports that exact entry instead of where the address would go.
+func probe(p netip.Prefix) netip.Addr {
+	switch {
+	case p.IsSingleIP():
+		return p.Addr()
+	case p.Bits() <= 1 && p.Addr().IsUnspecified(): // 0.0.0.1 and ::1 are special
+		if p.Addr().Is4() {
+			return netip.MustParseAddr("1.0.0.1")
+		}
+		return netip.MustParseAddr("1000::1")
+	}
+	return p.Addr().Next()
+}
+
+// addRoute also reads the output, because route(8) exits 0 when adding fails.
+func (n *Network) addRoute(args ...string) error {
+	out, err := n.run("", route, append([]string{"-q", "-n", "add"}, args...)...)
+	if err == nil && strings.Contains(out, "writing to routing socket") {
+		err = fmt.Errorf("route add %s: %s", strings.Join(args, " "), strings.Join(strings.Fields(out), " "))
+	}
+	return err
+}
+
 func (n *Network) ensureTunnelRoutes() error {
 	for _, p := range n.cfg.Routes() {
-		via := func() string {
-			out, _ := n.run("", route, "-n", "get", family(p.Addr()), p.Addr().String())
+		to := probe(p)
+		via := func() (string, string) {
+			out, _ := n.run("", route, "-n", "get", family(to), to.String())
 			_, iface := parseRouteGet(out)
-			return iface
+			return iface, out
 		}
-		if via() == n.tun {
+		if iface, _ := via(); iface == n.tun {
 			continue
 		}
-		_, err := n.run("", route, "-q", "-n", "add", family(p.Addr()), p.String(), "-interface", n.tun)
-		if now := via(); now != n.tun {
+		err := n.addRoute(family(p.Addr()), p.String(), "-interface", n.tun)
+		if iface, out := via(); iface != n.tun {
 			if n.cfg.FullTunnel() && p.Bits() == 1 {
-				return fmt.Errorf("could not route %s into the tunnel: %v", p, err)
+				return fmt.Errorf("could not route %s into the tunnel: %v; %s goes to: %s", p, err, to, strings.Join(strings.Fields(out), " "))
 			}
-			n.logf("warning: %s stays on %s, probably because this network uses the same addresses", p, now)
+			n.logf("warning: %s stays on %q, probably because this network uses the same addresses", p, iface)
 		}
 	}
 	return nil

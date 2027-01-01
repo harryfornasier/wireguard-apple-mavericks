@@ -88,14 +88,24 @@ func (m *fakeMac) run(stdin, name string, args ...string) (string, error) {
 		}
 		return out + "default 10.99.0.1 UGScI 0 0 en1\n", nil
 	case name == route && args[1] == "get":
-		f := strings.Fields(m.lookup(netip.MustParseAddr(args[3])))
+		// As in 10.9's route.c: an IPv4 address with an empty classful host
+		// part is taken as a network and only matches that exact entry.
+		a := netip.MustParseAddr(args[3])
+		via := m.lookup(a)
+		if bits, isNet := classfulNet(a); isNet {
+			via = m.routes[netip.PrefixFrom(a, bits).String()]
+			if bits == 0 && via == "" && m.gw != "" {
+				via = m.gw + " en0"
+			}
+		}
+		f := strings.Fields(via)
 		if len(f) == 0 {
 			return "not in table", errors.New("exit status 1")
 		}
 		return fmt.Sprintf("    gateway: %s\n  interface: %s\n", f[0], f[1]), nil
 	case name == route && args[2] == "add":
 		if _, ok := m.routes[pfx(args[4])]; ok {
-			return "File exists", errors.New("exit status 1")
+			return "route: writing to routing socket: File exists\nadd net: File exists\n", nil // really exits 0
 		}
 		switch {
 		case args[5] == "-interface":
@@ -118,6 +128,22 @@ func (m *fakeMac) run(stdin, name string, args ...string) (string, error) {
 		m.dns = stdin
 	}
 	return "", nil
+}
+
+func classfulNet(a netip.Addr) (bits int, isNet bool) {
+	if !a.Is4() {
+		return 0, false
+	}
+	b := a.As4()
+	switch {
+	case b == [4]byte{}:
+		return 0, true
+	case b[0] < 128:
+		return 8, b[1] == 0 && b[2] == 0 && b[3] == 0
+	case b[0] < 192:
+		return 16, b[2] == 0 && b[3] == 0
+	}
+	return 24, b[3] == 0
 }
 
 func newNet(t *testing.T, m *fakeMac, c *Config) *Network {
@@ -321,5 +347,27 @@ func TestTunnelEndToEnd(t *testing.T) {
 	}
 	if m.rules != "" || m.dns != "" || m.enabled || m.routes["127.0.0.1/32"] != "" {
 		t.Errorf("left behind: rules %q dns %q routes %v", m.rules, m.dns, m.routes)
+	}
+}
+
+func TestProbe(t *testing.T) {
+	for p, want := range map[string]string{
+		"0.0.0.0/1": "1.0.0.1", "128.0.0.0/1": "128.0.0.1", "192.168.1.0/24": "192.168.1.1",
+		"192.168.3.1/32": "192.168.3.1", "::/1": "1000::1", "8000::/1": "8000::1",
+	} {
+		got := probe(netip.MustParsePrefix(p))
+		if _, isNet := classfulNet(got); got.String() != want || isNet {
+			t.Errorf("%s: probe %s, want %s", p, got, want)
+		}
+	}
+}
+
+func TestRouteFailureIsReported(t *testing.T) {
+	m := newMac()
+	m.routes["0.0.0.0/1"] = "10.9.9.9 en1" // e.g. another VPN
+	n := newNet(t, m, mustParse(t, unifi))
+	n.tun, n.endpoint = "utun3", netip.MustParseAddrPort("203.0.113.9:51820")
+	if err := n.Converge(); err == nil || !strings.Contains(err.Error(), "File exists") {
+		t.Errorf("got %v", err)
 	}
 }
